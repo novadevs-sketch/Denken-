@@ -49,15 +49,21 @@ export function GroupsView({
     }
 
     if (created?.id) {
-      await supabase.from('group_members').insert({
+      const { error: memberError } = await supabase.from('group_members').insert({
         group_id: created.id,
         user_id: profile.id,
         member_role: 'owner',
       });
+      if (memberError) {
+        setFeedback(`Grupo criado, mas houve erro ao adicionar você: ${memberError.message}`);
+        await onRefreshData();
+        return;
+      }
     }
 
     setGroupName('');
     setGroupDesc('');
+    setFeedback('Grupo criado com sucesso.');
     await onRefreshData();
   };
 
@@ -66,11 +72,16 @@ export function GroupsView({
     if (!supabase || !inviteCodeInput.trim()) return;
     setFeedback(null);
 
-    const { data: targetGroup } = await supabase
+    const { data: targetGroup, error: lookupError } = await supabase
       .from('study_groups')
       .select('id, name')
       .eq('invite_code', inviteCodeInput.trim().toUpperCase())
-      .single();
+      .maybeSingle();
+
+    if (lookupError) {
+      setFeedback(`Erro ao buscar código de convite: ${lookupError.message}`);
+      return;
+    }
 
     if (!targetGroup) {
       setFeedback('Código de convite não encontrado.');

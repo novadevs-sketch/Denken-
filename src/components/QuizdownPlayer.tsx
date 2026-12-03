@@ -38,6 +38,7 @@ export function QuizdownPlayer({
   const [evaluated, setEvaluated] = useState(false);
   const [savingScore, setSavingScore] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   if (parsed.error || !parsed.quiz || parsed.quiz.questions.length === 0) {
     return (
@@ -86,9 +87,17 @@ export function QuizdownPlayer({
   const handleEvaluate = async () => {
     setEvaluated(true);
     setSavingScore(true);
+    setSaveError(null);
+    setSavedNotice(false);
     try {
       await onCompleteQuiz(totalCorrect, questions.length);
       setSavedNotice(true);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível salvar a pontuação no momento.'
+      );
     } finally {
       setSavingScore(false);
     }
@@ -99,6 +108,7 @@ export function QuizdownPlayer({
     setRevealedHints({});
     setEvaluated(false);
     setSavedNotice(false);
+    setSaveError(null);
     setCurrentIndex(0);
   };
 
@@ -250,10 +260,12 @@ export function QuizdownPlayer({
                   </span>{' '}
                   acertos
                 </h3>
-                <p className="text-xs text-emerald-800">
-                  {savedNotice
-                    ? 'Pontuação salva no Supabase e contabilizada no ranking.'
-                    : 'Correção concluída.'}
+                <p className={`text-xs ${saveError ? 'text-red-700' : 'text-emerald-800'}`}>
+                  {saveError
+                    ? `Erro ao salvar: ${saveError}`
+                    : savedNotice
+                      ? 'Pontuação salva no Supabase e contabilizada no ranking.'
+                      : 'Correção concluída.'}
                 </p>
               </div>
             </div>

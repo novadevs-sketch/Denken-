@@ -211,7 +211,7 @@ async function startServer() {
     }
 
     const groupId = typeof req.params.groupId === 'string' ? req.params.groupId.trim() : '';
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuidRegex.test(groupId)) {
       res.status(400).json({ error: 'Identificador de grupo inválido.' });
       return;
@@ -237,6 +237,10 @@ async function startServer() {
       }
       if (membersRes.error) {
         res.status(500).json({ error: membersRes.error.message });
+        return;
+      }
+      if (materialsRes.error) {
+        res.status(500).json({ error: materialsRes.error.message });
         return;
       }
 
@@ -279,6 +283,14 @@ async function startServer() {
 
       if (profilesRes.error) {
         res.status(500).json({ error: profilesRes.error.message });
+        return;
+      }
+      if (progressRes.error) {
+        res.status(500).json({ error: progressRes.error.message });
+        return;
+      }
+      if (quizzesRes.error) {
+        res.status(500).json({ error: quizzesRes.error.message });
         return;
       }
 

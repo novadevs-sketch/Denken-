@@ -13,7 +13,7 @@ import {
   Video,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getAccessToken, supabase } from '../lib/supabaseClient';
 import type {
   AnnotationCategory,
@@ -80,13 +80,39 @@ export function SubjectWorkspace({
   const [newChapterTitle, setNewChapterTitle] = useState('');
   const [addingChapter, setAddingChapter] = useState(false);
   const [subjectSearchQuery, setSubjectSearchQuery] = useState('');
+  const [workspaceNotice, setWorkspaceNotice] = useState<{
+    type: 'error' | 'success';
+    message: string;
+  } | null>(null);
+  const [indexingMaterialId, setIndexingMaterialId] = useState<string | null>(null);
+
+  const prevSubjectIdRef = useRef<string>(subject.id);
+  const prevInitialChapterRef = useRef<string | null | undefined>(initialChapterId);
+  const userSelectedAllChaptersRef = useRef(false);
 
   useEffect(() => {
-    if (initialChapterId) setSelectedChapterId(initialChapterId);
-    else if (!selectedChapterId && subjectChapters[0]) {
+    if (prevSubjectIdRef.current !== subject.id) {
+      prevSubjectIdRef.current = subject.id;
+      prevInitialChapterRef.current = initialChapterId;
+      userSelectedAllChaptersRef.current = false;
+      setSelectedChapterId(initialChapterId || subjectChapters[0]?.id || '');
+      setActiveCategoryFilter(null);
+      setStreamFilter('all');
+      setWorkspaceNotice(null);
+      return;
+    }
+
+    if (initialChapterId && initialChapterId !== prevInitialChapterRef.current) {
+      prevInitialChapterRef.current = initialChapterId;
+      userSelectedAllChaptersRef.current = false;
+      setSelectedChapterId(initialChapterId);
+      return;
+    }
+
+    if (!userSelectedAllChaptersRef.current && !selectedChapterId && subjectChapters[0]) {
       setSelectedChapterId(subjectChapters[0].id);
     }
-  }, [initialChapterId, subjectChapters, selectedChapterId]);
+  }, [subject.id, initialChapterId, subjectChapters, selectedChapterId]);
 
   const subjectMaterials = useMemo(
     () => materials.filter((m) => m.subject_id === subject.id),
@@ -127,10 +153,11 @@ export function SubjectWorkspace({
       setSelectedMaterialId(initialMaterialId);
       return;
     }
-    if (
-      chapterMaterials.length > 0 &&
-      !chapterMaterials.some((m) => m.id === selectedMaterialId)
-    ) {
+    if (chapterMaterials.length === 0) {
+      if (selectedMaterialId) setSelectedMaterialId('');
+      return;
+    }
+    if (!chapterMaterials.some((m) => m.id === selectedMaterialId)) {
       setSelectedMaterialId(chapterMaterials[0].id);
     }
   }, [chapterMaterials, initialMaterialId, selectedMaterialId]);
@@ -158,35 +185,54 @@ export function SubjectWorkspace({
 
   const handleToggleMaterialComplete = async (mat: Material) => {
     if (!supabase) return;
+    setWorkspaceNotice(null);
     const isDone = completedIds.has(mat.id);
     if (isDone) {
-      await supabase
+      const { error } = await supabase
         .from('user_progress')
         .delete()
         .eq('user_id', profile.id)
         .eq('material_id', mat.id);
+      if (error) {
+        setWorkspaceNotice({ type: 'error', message: error.message });
+        return;
+      }
     } else {
-      await supabase.from('user_progress').upsert({
-        user_id: profile.id,
-        subject_id: subject.id,
-        chapter_id: mat.chapter_id,
-        material_id: mat.id,
-        completed: true,
-      });
-      await supabase
+      const { error: progressError } = await supabase.from('user_progress').upsert(
+        {
+          user_id: profile.id,
+          subject_id: subject.id,
+          chapter_id: mat.chapter_id,
+          material_id: mat.id,
+          completed: true,
+        },
+        { onConflict: 'user_id,material_id' }
+      );
+      if (progressError) {
+        setWorkspaceNotice({ type: 'error', message: progressError.message });
+        return;
+      }
+      const { error: xpError } = await supabase
         .from('profiles')
         .update({ xp: profile.xp + (mat.xp_reward || 25) })
         .eq('id', profile.id);
+      if (xpError) {
+        setWorkspaceNotice({ type: 'error', message: xpError.message });
+        return;
+      }
     }
     await onRefreshData();
   };
 
   const handleCompleteQuiz = async (score: number, totalQuestions: number) => {
-    if (!supabase || !activeMaterial) return;
+    if (!supabase || !activeMaterial) {
+      throw new Error('Sessão do Supabase indisponível para registrar o questionário.');
+    }
+    setWorkspaceNotice(null);
     const ratio = totalQuestions > 0 ? score / totalQuestions : 0;
     const earnedXp = Math.max(10, Math.round((activeMaterial.xp_reward || 40) * ratio));
 
-    await supabase.from('quiz_attempts').insert({
+    const { error: quizError } = await supabase.from('quiz_attempts').insert({
       user_id: profile.id,
       subject_id: subject.id,
       material_id: activeMaterial.id,
@@ -194,21 +240,33 @@ export function SubjectWorkspace({
       total_questions: totalQuestions,
       xp_earned: earnedXp,
     });
-
-    if (!completedIds.has(activeMaterial.id)) {
-      await supabase.from('user_progress').upsert({
-        user_id: profile.id,
-        subject_id: subject.id,
-        chapter_id: activeMaterial.chapter_id,
-        material_id: activeMaterial.id,
-        completed: true,
-      });
+    if (quizError) {
+      throw new Error(quizError.message);
     }
 
-    await supabase
+    if (!completedIds.has(activeMaterial.id)) {
+      const { error: progressError } = await supabase.from('user_progress').upsert(
+        {
+          user_id: profile.id,
+          subject_id: subject.id,
+          chapter_id: activeMaterial.chapter_id,
+          material_id: activeMaterial.id,
+          completed: true,
+        },
+        { onConflict: 'user_id,material_id' }
+      );
+      if (progressError) {
+        throw new Error(progressError.message);
+      }
+    }
+
+    const { error: profileError } = await supabase
       .from('profiles')
       .update({ xp: profile.xp + earnedXp })
       .eq('id', profile.id);
+    if (profileError) {
+      throw new Error(profileError.message);
+    }
 
     await onRefreshData();
   };
@@ -220,7 +278,8 @@ export function SubjectWorkspace({
     locationLabel: string;
   }) => {
     if (!supabase || !activeMaterial) return;
-    await supabase.from('material_annotations').insert({
+    setWorkspaceNotice(null);
+    const { error } = await supabase.from('material_annotations').insert({
       user_id: profile.id,
       subject_id: subject.id,
       chapter_id: activeMaterial.chapter_id,
@@ -230,6 +289,10 @@ export function SubjectWorkspace({
       note: payload.note,
       location_label: payload.locationLabel,
     });
+    if (error) {
+      setWorkspaceNotice({ type: 'error', message: error.message });
+      return;
+    }
     await onRefreshData();
   };
 
@@ -240,9 +303,10 @@ export function SubjectWorkspace({
     needs_review: boolean;
   }) => {
     if (!supabase) return;
+    setWorkspaceNotice(null);
     const nextOrder =
       categories.length > 0 ? Math.max(...categories.map((c) => c.sort_order)) + 1 : 1;
-    await supabase.from('user_annotation_categories').insert({
+    const { error } = await supabase.from('user_annotation_categories').insert({
       user_id: profile.id,
       name: cat.name,
       meaning: cat.meaning,
@@ -250,6 +314,10 @@ export function SubjectWorkspace({
       needs_review: cat.needs_review,
       sort_order: nextOrder,
     });
+    if (error) {
+      setWorkspaceNotice({ type: 'error', message: error.message });
+      return;
+    }
     await onRefreshData();
   };
 
@@ -258,27 +326,38 @@ export function SubjectWorkspace({
     patch: Partial<Pick<AnnotationCategory, 'name' | 'meaning' | 'color_hex' | 'needs_review'>>
   ) => {
     if (!supabase) return;
-    await supabase
+    setWorkspaceNotice(null);
+    const { error } = await supabase
       .from('user_annotation_categories')
       .update(patch)
       .eq('id', id)
       .eq('user_id', profile.id);
+    if (error) {
+      setWorkspaceNotice({ type: 'error', message: error.message });
+      return;
+    }
     await onRefreshData();
   };
 
   const handleDeleteCategory = async (id: string) => {
     if (!supabase) return;
-    await supabase
+    setWorkspaceNotice(null);
+    const { error } = await supabase
       .from('user_annotation_categories')
       .delete()
       .eq('id', id)
       .eq('user_id', profile.id);
+    if (error) {
+      setWorkspaceNotice({ type: 'error', message: error.message });
+      return;
+    }
     if (activeCategoryFilter === id) setActiveCategoryFilter(null);
     await onRefreshData();
   };
 
   const handleReorderCategory = async (id: string, direction: 'up' | 'down') => {
     if (!supabase) return;
+    setWorkspaceNotice(null);
     const idx = categories.findIndex((c) => c.id === id);
     const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
     if (idx < 0 || swapIdx < 0 || swapIdx >= categories.length) return;
@@ -286,7 +365,7 @@ export function SubjectWorkspace({
     const current = categories[idx];
     const target = categories[swapIdx];
 
-    await Promise.all([
+    const [res1, res2] = await Promise.all([
       supabase
         .from('user_annotation_categories')
         .update({ sort_order: target.sort_order })
@@ -296,36 +375,54 @@ export function SubjectWorkspace({
         .update({ sort_order: current.sort_order })
         .eq('id', target.id),
     ]);
+    if (res1.error || res2.error) {
+      setWorkspaceNotice({
+        type: 'error',
+        message: res1.error?.message || res2.error?.message || 'Erro ao reordenar categorias.',
+      });
+      return;
+    }
     await onRefreshData();
   };
 
   const handleToggleResolved = async (id: string, resolved: boolean) => {
     if (!supabase) return;
-    await supabase
+    setWorkspaceNotice(null);
+    const { error } = await supabase
       .from('material_annotations')
       .update({ resolved })
       .eq('id', id)
       .eq('user_id', profile.id);
+    if (error) {
+      setWorkspaceNotice({ type: 'error', message: error.message });
+      return;
+    }
     await onRefreshData();
   };
 
   const handleDeleteAnnotation = async (id: string) => {
     if (!supabase) return;
-    await supabase
+    setWorkspaceNotice(null);
+    const { error } = await supabase
       .from('material_annotations')
       .delete()
       .eq('id', id)
       .eq('user_id', profile.id);
+    if (error) {
+      setWorkspaceNotice({ type: 'error', message: error.message });
+      return;
+    }
     await onRefreshData();
   };
 
   const handleAddChapter = async () => {
     if (!supabase || !newChapterTitle.trim()) return;
+    setWorkspaceNotice(null);
     const nextOrder =
       subjectChapters.length > 0
         ? Math.max(...subjectChapters.map((c) => c.chapter_order)) + 1
         : 1;
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('chapters')
       .insert({
         subject_id: subject.id,
@@ -335,34 +432,68 @@ export function SubjectWorkspace({
       .select('id')
       .single();
 
+    if (error) {
+      setWorkspaceNotice({ type: 'error', message: error.message });
+      return;
+    }
+
     setNewChapterTitle('');
     setAddingChapter(false);
+    userSelectedAllChaptersRef.current = false;
     await onRefreshData();
     if (data?.id) setSelectedChapterId(data.id);
   };
 
   const handleDeleteMaterial = async (mat: Material) => {
     if (!supabase) return;
-    await supabase.from('materials').delete().eq('id', mat.id);
+    setWorkspaceNotice(null);
+    const { error } = await supabase.from('materials').delete().eq('id', mat.id);
+    if (error) {
+      setWorkspaceNotice({ type: 'error', message: error.message });
+      return;
+    }
     await onRefreshData();
   };
 
   const handleIndexMaterial = async (mat: Material) => {
-    const token = await getAccessToken();
-    await fetch('/api/materials/index', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({
-        materialId: mat.id,
-        subjectId: subject.id,
-        chapterId: mat.chapter_id,
-        title: mat.title,
-        contentMarkdown: mat.content_markdown,
-      }),
-    });
+    setWorkspaceNotice(null);
+    setIndexingMaterialId(mat.id);
+    try {
+      const token = await getAccessToken();
+      const res = await fetch('/api/materials/index', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          materialId: mat.id,
+          subjectId: subject.id,
+          chapterId: mat.chapter_id,
+          title: mat.title,
+          contentMarkdown: mat.content_markdown,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setWorkspaceNotice({
+          type: 'error',
+          message: data.error || 'Falha ao indexar material para busca semântica.',
+        });
+        return;
+      }
+      setWorkspaceNotice({
+        type: 'success',
+        message: `Material indexado com ${data.chunksIndexed ?? 0} trechos para busca semântica.`,
+      });
+    } catch (err) {
+      setWorkspaceNotice({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Erro de conexão ao indexar material.',
+      });
+    } finally {
+      setIndexingMaterialId(null);
+    }
   };
 
   return (
@@ -430,6 +561,28 @@ export function SubjectWorkspace({
           </div>
         </div>
       </div>
+
+      {/* Workspace Status Banner */}
+      {workspaceNotice && (
+        <div className="mx-auto mt-5 max-w-[1320px] px-4 sm:px-6">
+          <div
+            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium ${
+              workspaceNotice.type === 'error'
+                ? 'border-red-200 bg-red-50 text-red-700'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+          >
+            <span>{workspaceNotice.message}</span>
+            <button
+              type="button"
+              onClick={() => setWorkspaceNotice(null)}
+              className="text-xs font-semibold underline opacity-80 hover:opacity-100"
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main 3-Column Study Workspace */}
       <div className="mx-auto mt-8 grid max-w-[1320px] gap-6 px-4 sm:px-6 lg:grid-cols-12">
@@ -503,7 +656,10 @@ export function SubjectWorkspace({
             <div className="space-y-1.5">
               <button
                 type="button"
-                onClick={() => setSelectedChapterId('')}
+                onClick={() => {
+                  userSelectedAllChaptersRef.current = true;
+                  setSelectedChapterId('');
+                }}
                 className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors ${
                   selectedChapterId === ''
                     ? 'bg-[#74695D] text-[#FFFCF6]'
@@ -524,7 +680,10 @@ export function SubjectWorkspace({
                   <button
                     key={ch.id}
                     type="button"
-                    onClick={() => setSelectedChapterId(ch.id)}
+                    onClick={() => {
+                      userSelectedAllChaptersRef.current = false;
+                      setSelectedChapterId(ch.id);
+                    }}
                     className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors ${
                       active
                         ? 'border-[#74695D] bg-[#F3EEE4] text-[#2A241E]'
@@ -656,12 +815,13 @@ export function SubjectWorkspace({
                   {activeMaterial.content_markdown && (
                     <button
                       type="button"
+                      disabled={indexingMaterialId === activeMaterial.id}
                       onClick={() => handleIndexMaterial(activeMaterial)}
                       title="Indexar no pgvector para busca semântica"
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCD4C6] bg-[#FFFCF6] px-3 py-2 text-xs font-medium text-[#5A5147] hover:bg-[#F3EEE4]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCD4C6] bg-[#FFFCF6] px-3 py-2 text-xs font-medium text-[#5A5147] hover:bg-[#F3EEE4] disabled:opacity-50"
                     >
                       <Sparkles className="h-3.5 w-3.5 text-[#74695D]" />
-                      Indexar
+                      {indexingMaterialId === activeMaterial.id ? 'Indexando...' : 'Indexar'}
                     </button>
                   )}
 

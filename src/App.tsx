@@ -149,7 +149,16 @@ export default function App() {
         supabase.from('group_members').select('*'),
       ]);
 
-      if (subjectsRes.error) throw subjectsRes.error;
+      const firstQueryError =
+        subjectsRes.error ||
+        profilesRes.error ||
+        chaptersRes.error ||
+        materialsRes.error ||
+        annotationsRes.error ||
+        progressRes.error ||
+        groupsRes.error ||
+        membersRes.error;
+      if (firstQueryError) throw firstQueryError;
 
       setProfile(myProfile as Profile);
       setAllProfiles((profilesRes.data as Profile[]) || []);
@@ -291,24 +300,42 @@ export default function App() {
             />
           )}
 
-          {currentView === 'subject' && activeSubject && (
-            <SubjectWorkspace
-              subject={activeSubject}
-              profile={profile}
-              chapters={chapters}
-              materials={materials}
-              categories={categories}
-              annotations={annotations}
-              progress={progress}
-              initialChapterId={jumpChapterId}
-              initialMaterialId={jumpMaterialId}
-              onBackToLibrary={() => setCurrentView('library')}
-              onRefreshData={loadWorkspaceData}
-              onOpenSemanticSearch={(q, subjId) =>
-                setSemanticModal({ open: true, query: q, subjectId: subjId })
-              }
-            />
-          )}
+          {currentView === 'subject' &&
+            (activeSubject ? (
+              <SubjectWorkspace
+                subject={activeSubject}
+                profile={profile}
+                chapters={chapters}
+                materials={materials}
+                categories={categories}
+                annotations={annotations}
+                progress={progress}
+                initialChapterId={jumpChapterId}
+                initialMaterialId={jumpMaterialId}
+                onBackToLibrary={() => setCurrentView('library')}
+                onRefreshData={loadWorkspaceData}
+                onOpenSemanticSearch={(q, subjId) =>
+                  setSemanticModal({ open: true, query: q, subjectId: subjId })
+                }
+              />
+            ) : (
+              <Bookshelf3D
+                subjects={subjects}
+                materials={materials}
+                progress={progress}
+                reviewCount={pendingReviewCount}
+                onSelectSubject={(subj) => {
+                  setActiveSubjectId(subj.id);
+                  setJumpChapterId(null);
+                  setJumpMaterialId(null);
+                  setCurrentView('subject');
+                }}
+                onOpenReviewHub={() => setCurrentView('review')}
+                onOpenSemanticSearch={(q) =>
+                  setSemanticModal({ open: true, query: q, subjectId: null })
+                }
+              />
+            ))}
 
           {currentView === 'review' && (
             <ReviewHub

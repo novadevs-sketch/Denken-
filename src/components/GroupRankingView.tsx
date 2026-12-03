@@ -200,11 +200,16 @@ export function GroupRankingView({
   const [serverRanking, setServerRanking] = useState<GroupRankingResponse | null>(null);
   const [loadingGroupRanking, setLoadingGroupRanking] = useState(false);
   const [joiningGroup, setJoiningGroup] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   const selectedGroup = useMemo(
     () => groups.find((g) => g.id === selectedGroupId) || null,
     [groups, selectedGroupId]
   );
+
+  useEffect(() => {
+    setJoinError(null);
+  }, [selectedGroupId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -315,15 +320,22 @@ export function GroupRankingView({
   const handleJoinSelectedGroup = async () => {
     if (!supabase || !selectedGroup) return;
     setJoiningGroup(true);
+    setJoinError(null);
     try {
       const { error } = await supabase.from('group_members').insert({
         group_id: selectedGroup.id,
         user_id: currentUserId,
         member_role: 'member',
       });
-      if (!error) {
-        await onRefreshData();
+      if (error) {
+        setJoinError('Não foi possível ingressar neste grupo agora.');
+        return;
       }
+      await onRefreshData();
+    } catch (err) {
+      setJoinError(
+        err instanceof Error ? err.message : 'Erro inesperado ao ingressar no grupo.'
+      );
     } finally {
       setJoiningGroup(false);
     }
@@ -504,6 +516,12 @@ export function GroupRankingView({
                   </button>
                 )}
               </div>
+            )}
+
+            {joinError && (
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {joinError}
+              </p>
             )}
           </section>
 
