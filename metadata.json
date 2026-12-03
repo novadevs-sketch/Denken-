@@ -1,0 +1,6 @@
+{
+  "name": "Denken+",
+  "description": "Biblioteca digital interativa com livros 3D, anotações personalizadas por cores, central de revisão e estudos em grupo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
