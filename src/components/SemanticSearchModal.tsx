@@ -43,6 +43,12 @@ export function SemanticSearchModal({
           subjectId: filterSubjId || null,
         }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error(
+          'A busca semântica vetorial requer o servidor Node.js ativo.'
+        );
+      }
       const data = (await res.json()) as {
         results?: SemanticSearchResult[];
         error?: string;

@@ -474,6 +474,14 @@ export function SubjectWorkspace({
           contentMarkdown: mat.content_markdown,
         }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setWorkspaceNotice({
+          type: 'error',
+          message: 'A indexação semântica requer o servidor Node.js ativo.',
+        });
+        return;
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setWorkspaceNotice({
@@ -484,7 +492,7 @@ export function SubjectWorkspace({
       }
       setWorkspaceNotice({
         type: 'success',
-        message: `Material indexado com ${data.chunksIndexed ?? 0} trechos para busca semântica.`,
+        message: `Material indexado com ${data.indexed ?? data.chunksIndexed ?? 0} trechos para busca semântica.`,
       });
     } catch (err) {
       setWorkspaceNotice({

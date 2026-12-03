@@ -65,6 +65,11 @@ export function MaterialComposerModal({
         body: form,
       });
 
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('A extração automática de arquivos requer o servidor Node.js ativo.');
+      }
+
       const data = (await res.json()) as {
         markdown?: string;
         title?: string;
@@ -100,6 +105,10 @@ export function MaterialComposerModal({
     setErrorMsg(null);
     try {
       const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(ytQuery.trim())}`);
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('A pesquisa no YouTube requer o servidor Node.js ativo (cole a URL abaixo).');
+      }
       const data = (await res.json()) as {
         videos?: YouTubeSearchResult[];
         error?: string;
@@ -155,11 +164,24 @@ export function MaterialComposerModal({
           },
           body: JSON.stringify({ url: finalExternalUrl }),
         });
-        const valData = (await valRes.json()) as { valid?: boolean; normalizedUrl?: string; error?: string };
-        if (!valRes.ok || !valData.valid) {
-          throw new Error(valData.error || 'URL H5P inválida.');
+        const contentType = valRes.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const valData = (await valRes.json()) as {
+            valid?: boolean;
+            normalizedUrl?: string;
+            error?: string;
+          };
+          if (!valRes.ok || !valData.valid) {
+            throw new Error(valData.error || 'URL H5P inválida.');
+          }
+          finalExternalUrl = valData.normalizedUrl || finalExternalUrl;
+        } else {
+          const parsedUrl = new URL(finalExternalUrl);
+          if (parsedUrl.protocol !== 'https:') {
+            throw new Error('Apenas URLs HTTPS são permitidas para atividades H5P.');
+          }
+          finalExternalUrl = parsedUrl.toString();
         }
-        finalExternalUrl = valData.normalizedUrl || finalExternalUrl;
       }
 
       const finalTitle =

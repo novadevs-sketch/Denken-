@@ -30,22 +30,41 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
       } else {
         const cleanName = fullName.trim() || email.split('@')[0];
 
-        const instantRes = await fetch('/api/auth/instant-signup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password, fullName: cleanName }),
-        });
+        try {
+          const instantRes = await fetch('/api/auth/instant-signup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password, fullName: cleanName }),
+          });
 
-        if (instantRes.ok) {
-          const { error: loginErr } = await supabase.auth.signInWithPassword({ email, password });
-          if (loginErr) throw loginErr;
-          onAuthenticated();
-          return;
-        }
+          const contentType = instantRes.headers.get('content-type') || '';
 
-        if (instantRes.status !== 503) {
-          const errBody = (await instantRes.json()) as { error?: string };
-          throw new Error(errBody.error || 'Não foi possível criar a conta.');
+          if (instantRes.ok && contentType.includes('application/json')) {
+            const { error: loginErr } = await supabase.auth.signInWithPassword({ email, password });
+            if (loginErr) throw loginErr;
+            onAuthenticated();
+            return;
+          }
+
+          if (
+            contentType.includes('application/json') &&
+            instantRes.status !== 503 &&
+            instantRes.status !== 404 &&
+            instantRes.status !== 405
+          ) {
+            const errBody = (await instantRes.json()) as { error?: string };
+            throw new Error(errBody.error || 'Não foi possível criar a conta.');
+          }
+        } catch (err) {
+          if (err instanceof Error && err.message && !err.message.includes('fetch')) {
+            // Only rethrow explicit API validation errors; network/static errors fall through to Supabase signUp
+            if (
+              !err.message.includes('Unexpected token') &&
+              !err.message.includes('JSON')
+            ) {
+              throw err;
+            }
+          }
         }
 
         const { data, error } = await supabase.auth.signUp({

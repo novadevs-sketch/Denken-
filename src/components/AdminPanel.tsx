@@ -50,16 +50,19 @@ export function AdminPanel({ profile, subjects, onRefreshData }: AdminPanelProps
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
-      const data = (await res.json()) as { message?: string; error?: string };
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? ((await res.json()) as { message?: string; error?: string })
+        : {};
 
-      if (res.ok) {
+      if (res.ok && contentType.includes('application/json')) {
         setSeedMessage(data.message || 'Capítulos iniciais populados.');
         await onRefreshData();
         return;
       }
 
       // Fallback via authenticated admin session (RLS allows admin to insert chapters & materials)
-      if (res.status === 503 && supabase && profile.role === 'admin') {
+      if ((res.status === 503 || !contentType.includes('application/json')) && supabase && profile.role === 'admin') {
         const { data: existing } = await supabase.from('chapters').select('id').limit(1);
         if (existing && existing.length > 0) {
           setSeedMessage('Capítulos já existem no banco de dados.');
